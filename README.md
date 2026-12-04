@@ -40,25 +40,45 @@ The supplied parsing functions expect a column named `taxonomy`, with ranks sepa
 
 ## 2. Extract protists
 
-`flag_protist()` adds an `is_protist` column (`Yes`, `No`, `Uncertain`) without removing records. `filter_protist()` retains only records marked `Yes`, preserving read counts, taxonomy and other input columns. The flag column is retained for transparency.
+`flag_protist()` adds an `is_protist` column (`Yes`, `No`, `Uncertain`) without removing records. By default, `filter_protist()` retains only records marked `Yes`, preserving read counts, taxonomy and other input columns. Users can optionally retain records marked `Uncertain` with `include_uncertain = TRUE`. The flag column is retained for transparency.
 
-The operational protist subset excludes:
+The operational definition of the protist community used in this repository follows four mandatory filtering steps:
 
-- Metazoa (animals), Fungi, and Embryophyceae/Embryophyta (land plants);
-- Bacteria, Archaea and other identified non-eukaryotic domains;
-- organellar sequences (including nucleomorphs), where identifiable by PR2 labels or suffixes (`:plas`, `:mito`, `:apic`, `:chrom`, `:nucl`);
-- unresolved assignments for which protist affiliation cannot be established (e.g. Eukaryota without a resolved lineage, or Opisthokonta without a more informative assignment).
+1. Retain only sequences assigned to `Eukaryota` at the `Domain` level.
+2. Exclude all sequences assigned to `Streptophyta`, `Metazoa` or `Fungi`, regardless of their taxonomic rank. This excludes all streptophytes, including unicellular lineages.
+3. Exclude non-nuclear sequences identified by PR2 organelle suffixes: nucleomorphs (`:nucl`), plastids (`:plas`), apicoplasts (`:apic`), chromatophores (`:chrom`) and mitochondria (`:mito`).
+4. Exclude unclassified eukaryotes at the `Supergroup` level (R `NA`, literal `"NA"`, empty values and equivalent unresolved labels, including `Eukaryota_X`).
 
-Phototrophic, heterotrophic, mixotrophic and parasitic protists are retained regardless of trophic mode, including ciliates, choanoflagellates and Syndiniales. The whole Opisthokonta lineage is not excluded. Unresolved lower ranks within otherwise identifiable protist lineages are retained.
+The lineage and organelle exclusions are checked across all parsed taxonomic ranks in both PR2 versions. PR2 placeholders derived from excluded lineages (e.g. `Metazoa_XX`) are also excluded. Missing or unresolved assignments below the Supergroup level are not, by themselves, a reason for exclusion.
 
-This is a broad, taxonomy-based operational subset, not a definitive classification of unicellular or planktonic organisms. Rhodophyta, non-embryophyte Streptophyta and other algal groups may contain both unicellular and multicellular taxa. Known macroalgal lineages can be removed using `extra_exclude` with a documented, study-specific list, for example:
+### Treatment of uncertain taxonomic assignments
+
+Sequences assigned to broad lineages containing both protists and non-target organisms (e.g. Opisthokonta, Obazoa, Holozoa, Holomycota and Archaeplastida), without a more specific assignment distinguishing their affiliation, are flagged as `Uncertain`. These sequences are excluded by default to minimize the potential inclusion of non-protist reads in the denominator used to calculate phytoplankton relative read abundance. Users may optionally retain uncertain assignments depending on the objectives of their study. The four mandatory exclusions apply in both modes.
+
+| `is_protist` | Meaning | Retained by default |
+| --- | --- | --- |
+| `Yes` | Putative protist under the operational criteria | Yes |
+| `No` | Meets one or more mandatory or additional exclusion criteria | No |
+| `Uncertain` | Eligible eukaryotic sequence with ambiguous protist affiliation | No |
+
+Including uncertain assignments may retain genuine protist reads, but may also introduce non-protist reads. Report the chosen filtering option when comparing samples or datasets. In PR2 v5.0.0, Opisthokonta is a division within Obazoa; the rules account for both taxonomic structures.
+
+Phototrophic, heterotrophic, mixotrophic and parasitic protists are retained regardless of trophic mode, including ciliates, choanoflagellates and Syndiniales.
+
+This is a taxonomy-based operational subset for marine metabarcoding analyses, not a definitive classification of unicellular or planktonic organisms. All Streptophyta are excluded by default; other algal groups, including Rhodophyta, may contain multicellular taxa and are not excluded by default. Additional lineages can be removed using `extra_exclude` with a documented, study-specific list, for example:
 
 ```r
-# Example only: adapt to the intended ecological scope.
+# Default filtering
+protists <- filter_protist(data)
+
+# Optional inclusive filtering
+protists_inclusive <- filter_protist(data, include_uncertain = TRUE)
+
+# Optional additional exclusions (adapt to the ecological scope)
 protists <- filter_protist(data, extra_exclude = c("Phaeophyceae", "Florideophyceae"))
 ```
 
-Do not remove all Rhodophyta or Streptophyta by default if unicellular members are of interest. Review the excluded and uncertain reads before calculating relative abundances. If organelle suffixes were stripped upstream, use nuclear-18S-specific reference assignments or remove organellar sequences before this step.
+Review excluded and uncertain reads before calculating relative read abundances. If organelle suffixes were stripped upstream, use nuclear-18S-specific reference assignments or remove organellar sequences before this step. The denominator is therefore the total read count of this operationally defined protist subset, rather than a direct estimate of the abundance of protist cells.
 
 ## 3. Assign phytoplankton groups and flag phytoplankton
 
@@ -128,7 +148,7 @@ For each sample:
 
 **Phytoplankton (% of protist reads) = 100 × phytoplankton reads / total protist reads.**
 
-The denominator includes all retained protists, including heterotrophs and records with uncertain phytoplankton affiliation. Only `is_phyto == "Yes"` contributes to the numerator. The same denominator can be used for each phytoplankton group. A sample with protist reads but no phytoplankton reads has a value of 0%; a sample without protist reads has an undefined percentage (`NA`). Use non-negative, finite read counts, not counts already normalized to phytoplankton alone.
+The denominator includes all retained protist reads, including heterotrophs and records with uncertain phytoplankton affiliation. Records with `is_protist == "Uncertain"` are excluded by default and contribute only if `include_uncertain = TRUE` is used. Only `is_phyto == "Yes"` contributes to the numerator. The same denominator can be used for each phytoplankton group. A sample with protist reads but no phytoplankton reads has a value of 0%; a sample without protist reads has an undefined percentage (`NA`). Use non-negative, finite read counts, not counts already normalized to phytoplankton alone.
 
 ### Wide-format table
 
