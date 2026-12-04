@@ -24,54 +24,56 @@ flag_protist <- function(data, extra_exclude = character()) {
     x <- sub("^unclassified_", "", x, ignore.case = TRUE)
     x <- sub("\\*+$", "", x)
     x <- sub("_+$", "", x)
-    sub("_X+$", "", x)
+    sub("(_X+)+$", "", x)
   }
   lineage <- lapply(tax, parent)
   any_rank <- function(labels) {
     Reduce(`|`, lapply(lineage, function(x) x %in% labels))
   }
 
-  # Exclude non-nuclear sequences when the PR2 suffix is available.
+  # Exclude non-nuclear sequences using PR2 organelle suffixes.
+  # Also catch suffixes followed by an unresolved-rank placeholder.
   organelle <- Reduce(`|`, lapply(tax, function(x) {
-    grepl(":(nucl|plas|apic|chrom|mito)$", x, ignore.case = TRUE)
-  })) | any_rank(c("Organelle", "Organelles", "Mitochondria", "Mitochondrion",
-                  "Chloroplast", "Plastid", "Nucleomorph", "Apicoplast",
-                  "Chromatophore"))
+    grepl(":(nucl|plas|apic|chrom|mito)($|_)", x, ignore.case = TRUE)
+  }))
 
-  non_protist <- any_rank(c("Metazoa", "Fungi", "Embryophyceae",
-                            "Embryophyta", "Bacteria", "Archaea"))
+  # Operational protist definition: exclude these entire lineages.
+  non_protist <- any_rank(c("Streptophyta", "Metazoa", "Fungi"))
   excluded <- organelle | non_protist | any_rank(extra_exclude) |
     Reduce(`|`, lapply(tax, function(x) x %in% extra_exclude))
 
-  # A sequence must be assigned to Eukaryota and to a useful lineage.
+  # Mandatory exclusions: non-Eukaryota or unclassified Supergroup.
   unresolved <- function(x) {
-    tolower(x) %in% c("", "na", "unknown", "unassigned", "unclassified",
-                     "uncultured", "eukaryota", "eukaryota_x", "*")
+    tolower(x) %in% c("", "na", "n/a", "unknown", "unassigned",
+                     "unclassified", "uncultured", "eukaryota", "*") |
+      grepl("^_?X+(_X+)*$", x, ignore.case = TRUE)
   }
-  domain <- lineage$Domain
-  supergroup <- lineage$Supergroup
-  # If only a mixed lineage (e.g. Opisthokonta) is resolved, membership
-  # in protists cannot be established. A more specific rank can resolve it.
+  eligible <- tax$Domain == "Eukaryota" &
+    !unresolved(lineage$Supergroup) & !excluded
+
+  # Broad lineages containing protists and excluded organisms.
+  # Flag as uncertain if no more specific lineage is identified.
   mixed <- c("Obazoa", "Opisthokonta", "Holozoa", "Holomycota",
-             "Archaeplastida", "Streptophyta", "Streptophytina")
+             "Archaeplastida", "Streptophytina")
   specific <- Reduce(`|`, lapply(lineage[-1], function(x) {
     !unresolved(x) & !x %in% mixed
   }))
-  # Require a resolved class for Streptophyta to distinguish land plants.
-  uncertain <- unresolved(supergroup) | !specific |
-    (any_rank("Streptophyta") & (unresolved(lineage$Class) |
-      lineage$Class %in% mixed))
+  uncertain <- any_rank(mixed) & !specific
 
-  status <- rep("Uncertain", nrow(data))
-  status[domain == "Eukaryota" & !uncertain] <- "Yes"
-  status[!unresolved(domain) & domain != "Eukaryota"] <- "No"
-  status[excluded] <- "No"
+  status <- rep("No", nrow(data))
+  status[eligible & !uncertain] <- "Yes"
+  status[eligible & uncertain] <- "Uncertain"
   data$is_protist <- status
   data
 }
 
-# Keep only putative protists, retaining the original read counts and columns.
-filter_protist <- function(data, extra_exclude = character()) {
+# By default, keep only putative protists. Optionally retain uncertain
+# assignments, but never records meeting mandatory exclusion criteria.
+filter_protist <- function(data, extra_exclude = character(),
+                           include_uncertain = FALSE) {
+  stopifnot(is.logical(include_uncertain), length(include_uncertain) == 1L,
+            !is.na(include_uncertain))
   data <- flag_protist(data, extra_exclude = extra_exclude)
-  data[data$is_protist == "Yes", , drop = FALSE]
+  keep <- if (include_uncertain) c("Yes", "Uncertain") else "Yes"
+  data[data$is_protist %in% keep, , drop = FALSE]
 }
